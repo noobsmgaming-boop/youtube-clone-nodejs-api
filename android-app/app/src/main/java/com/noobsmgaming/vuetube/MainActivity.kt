@@ -1,250 +1,171 @@
 package com.noobsmgaming.vuetube
 
+import android.Manifest
 import android.app.Activity
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.provider.MediaStore
 import android.view.Gravity
 import android.view.View
-import android.view.ViewGroup
-import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import android.widget.Button
-import android.widget.EditText
-import android.widget.HorizontalScrollView
-import android.widget.LinearLayout
-import android.widget.TextView
-import android.widget.Toast
+import android.widget.*
 import java.net.URLEncoder
 
-class MainActivity : Activity() {
-    private lateinit var webView: WebView
-    private lateinit var searchInput: EditText
-    private lateinit var videosButton: Button
-    private lateinit var musicButton: Button
-    private lateinit var libraryButton: Button
-    private var customView: View? = null
-    private var customViewCallback: WebChromeClient.CustomViewCallback? = null
+data class Track(val title: String, val artist: String, val uri: Uri)
 
-    private val bg = Color.rgb(9, 9, 11)
-    private val surface = Color.rgb(27, 27, 32)
-    private val muted = Color.rgb(170, 170, 180)
-    private val youtubeHome = "https://m.youtube.com/"
-    private val musicHome = "https://music.youtube.com/"
-    private val libraryHome = "https://vuetube-api.onrender.com/"
+class MainActivity : Activity() {
+    private val bg = Color.rgb(10,10,12)
+    private val panel = Color.rgb(28,28,32)
+    private val white = Color.WHITE
+    private val muted = Color.rgb(160,160,170)
+    private lateinit var root: LinearLayout
+    private var tracks: List<Track> = emptyList()
+    private var webView: WebView? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.statusBarColor = bg
         window.navigationBarColor = bg
+        root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(bg) }
+        setContentView(root)
+        if (hasPermission()) { loadTracks(); showScreen("Home") } else requestPermission()
+    }
 
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(bg)
-        }
+    private fun hasPermission() = if (Build.VERSION.SDK_INT >= 33)
+        checkSelfPermission(Manifest.permission.READ_MEDIA_AUDIO) == PackageManager.PERMISSION_GRANTED
+    else checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
 
-        val headerRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(18), dp(14), dp(18), dp(10))
-        }
-        val header = TextView(this).apply {
-            text = "▶  VueTube"
-            textSize = 25f
-            setTextColor(Color.WHITE)
-            gravity = Gravity.CENTER_VERTICAL
-            typeface = android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.BOLD)
-            letterSpacing = -0.02f
-        }
-        val subtitle = TextView(this).apply {
-            text = "WATCH • LISTEN • DISCOVER"
-            textSize = 9f
-            setTextColor(muted)
-            letterSpacing = 0.13f
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        val brand = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(header)
-            addView(subtitle)
-        }
-        headerRow.addView(brand, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        val live = TextView(this).apply {
-            text = "● LIVE"
-            textSize = 10f
-            setTextColor(Color.rgb(255, 85, 85))
-            setPadding(dp(10), dp(7), dp(10), dp(7))
-            setBackgroundColor(surface)
-        }
-        headerRow.addView(live)
-        root.addView(headerRow)
+    private fun requestPermission() {
+        val p = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_AUDIO else Manifest.permission.READ_EXTERNAL_STORAGE
+        requestPermissions(arrayOf(p), 41)
+    }
 
-        val searchRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(14), dp(5), dp(14), dp(12))
-        }
-        searchInput = EditText(this).apply {
-            hint = "Search videos, channels and music"
-            setHintTextColor(muted)
-            setTextColor(Color.WHITE)
-            textSize = 14f
-            isSingleLine = true
-            imeOptions = EditorInfo.IME_ACTION_SEARCH
-            setPadding(dp(15), 0, dp(12), 0)
-            setBackgroundColor(surface)
-        }
-        val searchButton = makeButton("Search").apply {
-            setTextColor(Color.BLACK)
-            setBackgroundColor(Color.WHITE)
-        }
-        searchRow.addView(searchInput, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginEnd = dp(8) })
-        searchRow.addView(searchButton, LinearLayout.LayoutParams(dp(86), dp(48)))
-        root.addView(searchRow)
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 41) { loadTracks(); showScreen("Home") }
+    }
 
-        val nav = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(dp(14), 0, dp(14), dp(10))
-        }
-        videosButton = makeButton("Home")
-        musicButton = makeButton("Music")
-        libraryButton = makeButton("Library")
-        nav.addView(videosButton, LinearLayout.LayoutParams(0, dp(42), 1f).apply { marginEnd = dp(7) })
-        nav.addView(musicButton, LinearLayout.LayoutParams(0, dp(42), 1f).apply { marginEnd = dp(7) })
-        nav.addView(libraryButton, LinearLayout.LayoutParams(0, dp(42), 1f))
-        root.addView(nav)
-
-        val categoryScroll = HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false
-            setPadding(dp(10), 0, dp(10), dp(10))
-        }
-        val categories = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        categories.addView(makeCategory("Trending", "https://m.youtube.com/feed/trending"))
-        categories.addView(makeCategory("Shorts", "https://m.youtube.com/shorts"))
-        categories.addView(makeCategory("Gaming", "https://m.youtube.com/results?search_query=gaming"))
-        categories.addView(makeCategory("Music", musicHome))
-        categories.addView(makeCategory("Podcasts", "https://m.youtube.com/results?search_query=podcasts"))
-        categories.addView(makeCategory("Live", "https://m.youtube.com/results?search_query=live"))
-        categoryScroll.addView(categories)
-        root.addView(categoryScroll)
-
-        webView = WebView(this).apply {
-            setBackgroundColor(bg)
-            settings.javaScriptEnabled = true
-            settings.domStorageEnabled = true
-            settings.mediaPlaybackRequiresUserGesture = true
-            settings.javaScriptCanOpenWindowsAutomatically = true
-            settings.setSupportMultipleWindows(false)
-            settings.loadWithOverviewMode = true
-            settings.useWideViewPort = true
-            webViewClient = WebViewClient()
-            webChromeClient = object : WebChromeClient() {
-                override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
-                    if (view == null) return
-                    customView = view
-                    customViewCallback = callback
-                    root.visibility = View.GONE
-                    addContentView(view, ViewGroup.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.MATCH_PARENT
-                    ))
-                    window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
-                }
-
-                override fun onHideCustomView() {
-                    (customView?.parent as? ViewGroup)?.removeView(customView)
-                    customView = null
-                    customViewCallback?.onCustomViewHidden()
-                    customViewCallback = null
-                    root.visibility = View.VISIBLE
-                    window.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+    private fun loadTracks() {
+        if (!hasPermission()) return
+        val list = mutableListOf<Track>()
+        val collection = if (Build.VERSION.SDK_INT >= 29) MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL) else MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+        val cols = arrayOf(MediaStore.Audio.Media._ID, MediaStore.Audio.Media.TITLE, MediaStore.Audio.Media.ARTIST)
+        try {
+            contentResolver.query(collection, cols, "${MediaStore.Audio.Media.IS_MUSIC} != 0", null, "${MediaStore.Audio.Media.TITLE} COLLATE NOCASE ASC")?.use { c ->
+                val id = c.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
+                val title = c.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
+                val artist = c.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
+                while (c.moveToNext()) {
+                    val songId = c.getLong(id)
+                    list.add(Track(c.getString(title) ?: "Unknown title", c.getString(artist) ?: "Unknown artist", Uri.withAppendedPath(collection, songId.toString())))
                 }
             }
+        } catch (_: Exception) {}
+        tracks = list
+    }
+
+    private fun showScreen(tab: String) {
+        webView?.let { (it.parent as? android.view.ViewGroup)?.removeView(it); it.destroy() }
+        webView = null
+        root.removeAllViews()
+        val head = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20),dp(18),dp(20),dp(8)) }
+        head.addView(TextView(this).apply { text = "VueTube"; textSize = 28f; setTextColor(white); typeface = android.graphics.Typeface.DEFAULT_BOLD })
+        head.addView(TextView(this).apply { text = "YOUR MUSIC. YOUR VIDEOS."; textSize = 10f; letterSpacing = .18f; setTextColor(muted) })
+        root.addView(head)
+        when (tab) {
+            "Videos" -> showVideos()
+            "Music", "Library" -> showMusic(tab)
+            else -> showHome()
         }
-        root.addView(webView, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
-        ))
-        setContentView(root)
-
-        videosButton.setOnClickListener { openSection(youtubeHome, 0) }
-        musicButton.setOnClickListener { openSection(musicHome, 1) }
-        libraryButton.setOnClickListener { openSection(libraryHome, 2) }
-        searchButton.setOnClickListener { searchYouTube() }
-        searchInput.setOnEditorActionListener { _, actionId, _ ->
-            if (actionId == EditorInfo.IME_ACTION_SEARCH) {
-                searchYouTube()
-                true
-            } else false
+        root.addView(View(this), LinearLayout.LayoutParams(1,0,1f))
+        val nav = LinearLayout(this).apply { setPadding(dp(8),dp(7),dp(8),dp(9)); setBackgroundColor(Color.rgb(18,18,20)) }
+        listOf("Home","Videos","Music","Library").forEach { name ->
+            nav.addView(TextView(this).apply {
+                text = (if (name == tab) "●  " else "") + name
+                gravity = Gravity.CENTER; textSize = 12f
+                setTextColor(if (name == tab) white else muted)
+                setOnClickListener { showScreen(name) }
+            }, LinearLayout.LayoutParams(0,dp(46),1f))
         }
-        openSection(youtubeHome, 0)
+        root.addView(nav)
     }
 
-    private fun makeCategory(label: String, url: String): Button {
-        return makeButton(label).apply {
-            textSize = 12f
-            setPadding(dp(14), 0, dp(14), 0)
-            setBackgroundColor(surface)
-            val params = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, dp(34)
-            ).apply { marginEnd = dp(7) }
-            layoutParams = params
-            setOnClickListener { webView.loadUrl(url) }
+    private fun showHome() {
+        root.addView(TextView(this).apply {
+            text = "Listen without limits.\nDiscover something new."
+            textSize = 25f; setTextColor(white); typeface = android.graphics.Typeface.DEFAULT_BOLD
+            setPadding(dp(20),dp(22),dp(20),dp(18))
+        })
+        root.addView(homeCard("♫   YOUR MUSIC LIBRARY\n\n${tracks.size} songs on this device\nTap to explore your collection  →") { showScreen("Music") })
+        root.addView(homeCard("▶   EXPLORE VIDEOS\n\nSearch and watch videos in VueTube  →") { showScreen("Videos") })
+    }
+
+    private fun homeCard(textValue: String, click: () -> Unit) = TextView(this).apply {
+        text = textValue; textSize = 16f; setTextColor(white); setPadding(dp(20),dp(22),dp(20),dp(22))
+        setBackgroundColor(panel); setOnClickListener { click() }
+        layoutParams = LinearLayout.LayoutParams(-1,-2).apply { setMargins(dp(16),dp(7),dp(16),dp(7)) }
+    }
+
+    private fun showMusic(tab: String) {
+        if (tracks.isEmpty()) loadTracks()
+        root.addView(TextView(this).apply { text = if (tab == "Library") "Your Library" else "All Songs"; textSize = 22f; setTextColor(white); typeface = android.graphics.Typeface.DEFAULT_BOLD; setPadding(dp(18),dp(12),dp(18),dp(12)) })
+        val search = EditText(this).apply { hint = "Search songs or artists"; setHintTextColor(muted); setTextColor(white); setSingleLine(true); setPadding(dp(14),0,dp(14),0); setBackgroundColor(panel) }
+        root.addView(search,LinearLayout.LayoutParams(-1,dp(48)).apply { setMargins(dp(16),0,dp(16),dp(10)) })
+        val rows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        root.addView(ScrollView(this).apply { addView(rows) },LinearLayout.LayoutParams(-1,0,1f))
+        fun render(q: String = "") {
+            rows.removeAllViews()
+            val result = tracks.filter { it.title.contains(q,true) || it.artist.contains(q,true) }
+            if (result.isEmpty()) rows.addView(TextView(this).apply { text = if (tracks.isEmpty()) "No music found. Add audio files to your phone." else "No matching songs"; setTextColor(muted); setPadding(dp(20),dp(24),dp(20),dp(20)) })
+            result.forEach { song ->
+                val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(16),dp(9),dp(16),dp(9)) }
+                row.addView(TextView(this).apply { text = "♫"; textSize = 22f; gravity = Gravity.CENTER; setTextColor(white); setBackgroundColor(panel) },LinearLayout.LayoutParams(dp(48),dp(48)))
+                val info = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12),0,0,0) }
+                info.addView(TextView(this).apply { text = song.title; textSize = 14f; setTextColor(white); maxLines = 1 })
+                info.addView(TextView(this).apply { text = song.artist; textSize = 12f; setTextColor(muted); maxLines = 1 })
+                row.addView(info,LinearLayout.LayoutParams(0,-2,1f))
+                row.addView(TextView(this).apply { text = "▶"; textSize = 18f; setTextColor(white) })
+                row.setOnClickListener { play(song) }
+                rows.addView(row)
+                rows.addView(View(this).apply { setBackgroundColor(Color.rgb(42,42,46)) },LinearLayout.LayoutParams(-1,dp(1)))
+            }
+        }
+        search.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) { render(s?.toString().orEmpty()) }
+            override fun afterTextChanged(s: android.text.Editable?) {}
+        })
+        render()
+    }
+
+    private fun play(song: Track) {
+        val i = Intent(this,MusicPlaybackService::class.java).apply {
+            action = MusicPlaybackService.ACTION_PLAY; data = song.uri
+            putExtra(MusicPlaybackService.EXTRA_TITLE,song.title); putExtra(MusicPlaybackService.EXTRA_ARTIST,song.artist)
+        }
+        if (Build.VERSION.SDK_INT >= 26) startForegroundService(i) else startService(i)
+        Toast.makeText(this,"Playing: ${song.title}",Toast.LENGTH_SHORT).show()
+    }
+
+    private fun showVideos() {
+        val search = EditText(this).apply { hint = "Search YouTube videos"; setHintTextColor(muted); setTextColor(white); setSingleLine(true); imeOptions = EditorInfo.IME_ACTION_SEARCH; setPadding(dp(14),0,dp(14),0); setBackgroundColor(panel) }
+        root.addView(search,LinearLayout.LayoutParams(-1,dp(48)).apply { setMargins(dp(14),dp(4),dp(14),dp(10)) })
+        val w = WebView(this).apply { settings.javaScriptEnabled = true; settings.domStorageEnabled = true; webViewClient = WebViewClient(); webChromeClient = WebChromeClient(); loadUrl("https://m.youtube.com/") }
+        webView = w
+        root.addView(w,LinearLayout.LayoutParams(-1,0,1f))
+        search.setOnEditorActionListener { _, action, _ ->
+            if (action == EditorInfo.IME_ACTION_SEARCH) { w.loadUrl("https://m.youtube.com/results?search_query=" + URLEncoder.encode(search.text.toString(),"UTF-8")); true } else false
         }
     }
 
-    private fun searchYouTube() {
-        val query = searchInput.text?.toString()?.trim().orEmpty()
-        if (query.isEmpty()) {
-            Toast.makeText(this, "Type something to search", Toast.LENGTH_SHORT).show()
-            return
-        }
-        val encoded = URLEncoder.encode(query, "UTF-8")
-        openSection("https://m.youtube.com/results?search_query=$encoded", 0)
-    }
-
-    private fun makeButton(label: String) = Button(this).apply {
-        text = label
-        isAllCaps = false
-        textSize = 13f
-        setTextColor(Color.WHITE)
-        setBackgroundColor(surface)
-        minWidth = 0
-        minimumWidth = 0
-        stateListAnimator = null
-    }
-
-    private fun openSection(url: String, selected: Int) {
-        videosButton.alpha = if (selected == 0) 1f else 0.58f
-        musicButton.alpha = if (selected == 1) 1f else 0.58f
-        libraryButton.alpha = if (selected == 2) 1f else 0.58f
-        webView.loadUrl(url)
-    }
-
-    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
-
-    override fun onBackPressed() {
-        if (customView != null) {
-            webView.evaluateJavascript("document.exitFullscreen && document.exitFullscreen()", null)
-            customViewCallback?.onCustomViewHidden()
-            customView = null
-            customViewCallback = null
-            window.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
-            return
-        }
-        if (::webView.isInitialized && webView.canGoBack()) webView.goBack()
-        else super.onBackPressed()
-    }
-
-    override fun onDestroy() {
-        if (::webView.isInitialized) {
-            webView.stopLoading()
-            webView.destroy()
-        }
-        super.onDestroy()
-    }
+    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+    @Deprecated("Deprecated in Android")
+    override fun onBackPressed() { val w = webView; if (w != null && w.canGoBack()) w.goBack() else showScreen("Home") }
 }
