@@ -94,7 +94,7 @@ app.use(versionOne('search'), searchRoutes)
 
 app.use(errorHandler)
 
-const PORT = process.env.PORT
+const PORT = process.env.PORT || 3001
 
 const server = app.listen(PORT, () => {
 	console.log(
