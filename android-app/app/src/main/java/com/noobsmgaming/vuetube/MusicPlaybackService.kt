@@ -6,6 +6,9 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.IntentFilter
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
@@ -29,16 +32,31 @@ class MusicPlaybackService : Service() {
     private var artist = "Local audio"
     private lateinit var audioManager: AudioManager
     private var focusRequest: AudioFocusRequest? = null
+    private var noisyReceiverRegistered = false
+    private val noisyReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY && player?.isPlaying == true) {
+                player?.pause()
+                updateNotification()
+            }
+        }
+    }
     private val focusListener = AudioManager.OnAudioFocusChangeListener { change ->
         when (change) {
             AudioManager.AUDIOFOCUS_LOSS, AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> player?.pause()
-            AudioManager.AUDIOFOCUS_GAIN -> player?.start()
+            AudioManager.AUDIOFOCUS_GAIN -> { player?.setVolume(1f,1f); if (player?.isPlaying == false) player?.start() }
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> player?.setVolume(0.25f,0.25f)
         }
         updateNotification()
     }
 
-    override fun onCreate() { super.onCreate(); audioManager = getSystemService(AUDIO_SERVICE) as AudioManager; createChannel() }
+    override fun onCreate() {
+        super.onCreate()
+        audioManager = getSystemService(AUDIO_SERVICE) as AudioManager
+        createChannel()
+        registerReceiver(noisyReceiver, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY))
+        noisyReceiverRegistered = true
+    }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
@@ -99,6 +117,10 @@ class MusicPlaybackService : Service() {
         player?.release(); player = null
         if (Build.VERSION.SDK_INT >= 26) focusRequest?.let { audioManager.abandonAudioFocusRequest(it) }
     }
-    override fun onDestroy() { stopPlayback(); super.onDestroy() }
+    override fun onDestroy() {
+        if (noisyReceiverRegistered) { try { unregisterReceiver(noisyReceiver) } catch (_: Exception) { } }
+        stopPlayback()
+        super.onDestroy()
+    }
     override fun onBind(intent: Intent?): IBinder? = null
 }
